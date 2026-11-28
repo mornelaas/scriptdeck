@@ -8,6 +8,8 @@ from pwdlib import PasswordHash
 from .config import settings
 
 _password_hasher = PasswordHash.recommended()
+# Checked when the email doesn't exist, so a failed login always takes the same time.
+DUMMY_HASH = _password_hasher.hash("dummy password")
 ALGORITHM = "HS256"
 
 
