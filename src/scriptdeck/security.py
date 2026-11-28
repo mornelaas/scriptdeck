@@ -1,8 +1,14 @@
-"""Password hashing and verification with Argon2id."""
+"""Password hashing and access tokens."""
 
+from datetime import UTC, datetime, timedelta
+
+import jwt
 from pwdlib import PasswordHash
 
+from .config import settings
+
 _password_hasher = PasswordHash.recommended()
+ALGORITHM = "HS256"
 
 
 def hash_password(password: str) -> str:
@@ -13,3 +19,12 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, hashed_password: str) -> bool:
     """Check a plaintext password against its stored hash."""
     return _password_hasher.verify(password, hashed_password)
+
+
+def create_access_token(user_id: int) -> str:
+    """Return a signed JWT that identifies the user until it expires."""
+    expire = datetime.now(UTC) + timedelta(minutes=settings.access_token_expire_minutes)
+
+    payload = {"sub": str(user_id), "exp": expire}
+
+    return jwt.encode(payload, settings.secret_key, algorithm=ALGORITHM)
