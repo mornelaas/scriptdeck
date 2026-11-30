@@ -1,15 +1,14 @@
-"""Business operations on scripts, shared by the API and the CLI."""
+"""Business operations for scripts, creators and users."""
 
 from collections.abc import Sequence
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from scriptdeck.security import hash_password
-
 from .models import ScriptStatus, can_transition
 from .orm.models import Creator, Script, User
 from .schemas import ScriptCreate, ScriptUpdate, UserCreate
+from .security import DUMMY_HASH, hash_password, verify_password
 
 
 class CreatorNotFoundError(Exception):
@@ -140,5 +139,19 @@ def register_user(db: Session, data: UserCreate) -> User:
     db.add(user)
     db.commit()
     db.refresh(user)
+
+    return user
+
+
+def authenticate_user(db: Session, email: str, password: str) -> User | None:
+    """Return the user if the email and password match, or None if they don't."""
+    user = _get_user_by_email(db=db, email=email.lower())
+
+    if user is None:
+        verify_password(password=password, hashed_password=DUMMY_HASH)
+        return None
+
+    if not verify_password(password=password, hashed_password=user.hashed_password):
+        return None
 
     return user
