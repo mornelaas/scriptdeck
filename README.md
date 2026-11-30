@@ -14,6 +14,8 @@ A backend for content creators to manage their scripts through a production life
 - **email-validator** — email format checks for Pydantic's `EmailStr`
 - **pydantic-settings** — configuration from environment variables and `.env`
 - **pwdlib + Argon2id** — password hashing
+- **PyJWT** — signs and verifies the access tokens (JWT, HS256)
+- **python-multipart** — lets FastAPI read the OAuth2 login form
 - **Uvicorn** — ASGI server that runs the API
 - **Typer** — CLI framework built on type hints
 - **Ruff** — linter + formatter
@@ -45,6 +47,14 @@ source .venv/bin/activate   # On Windows: .venv\Scripts\activate
 # 4. Create your local configuration from the template
 cp .env.example .env
 ```
+
+Then generate a secret key to sign the access tokens, and paste it as `SECRET_KEY` in your `.env`:
+
+```bash
+openssl rand -hex 32
+```
+
+The app refuses to start if `SECRET_KEY` is missing or shorter than 32 characters, and the real key never goes into Git: `.env` is ignored, and `.env.example` only has an empty placeholder. `ACCESS_TOKEN_EXPIRE_MINUTES` is optional (30 by default).
 
 ### Database
 
@@ -124,6 +134,8 @@ The API runs at http://127.0.0.1:8000. Interactive docs:
 | PATCH | `/creators/{creator_id}` | Update only the fields sent → 200 (404 / 422 if the handle doesn't start with @) |
 | GET | `/creators/{creator_id}/scripts` | List a creator's scripts (404 if the creator doesn't exist) |
 | POST | `/auth/register` | Register a user → 201 (409 if the email is already registered, 422 if the email is invalid or the password is shorter than 15 characters) |
+| POST | `/auth/token` | Log in with the OAuth2 password form (`username` = email) → 200 with a bearer access token (401 if the email or password is wrong) |
+| GET | `/users/me` | Get the logged-in user. Needs `Authorization: Bearer <token>` → 200 (401 if the token is missing, invalid or expired) |
 
 Business rules:
 
@@ -133,14 +145,28 @@ Business rules:
 - Emails are stored in lowercase, so `Orne@Example.com` and `orne@example.com` are the same account.
 - Passwords must be 15 to 128 characters long, following NIST SP 800-63B for password-only logins.
 - Passwords are never stored: only their Argon2id hash, with a random salt per user. Responses never include the password or its hash.
+- Login errors are generic: a wrong password and an unknown email get the same 401 (`Incorrect email or password`). When the email doesn't exist, the server still checks a dummy Argon2 hash, so the response time doesn't reveal which emails are registered either.
+- Access tokens are JWTs signed with `SECRET_KEY` (HS256). They carry only the user id (`sub`) and an expiry (`exp`, 30 minutes by default), and the server doesn't store them.
+- Every 401 includes `WWW-Authenticate: Bearer`, which tells the client how to authenticate.
 
-Example:
+Examples:
 
 ```bash
+# Create a script
 curl -X POST http://127.0.0.1:8000/scripts \
   -H "Content-Type: application/json" \
   -d '{"title": "How I started my startup", "platform": "youtube"}'
+
+# Log in and keep the access token
+token=$(curl -s -X POST http://127.0.0.1:8000/auth/token \
+  -d "username=you@example.com" -d "password=a-long-enough-password" \
+  | python -c "import json, sys; print(json.load(sys.stdin)['access_token'])")
+
+# Call a protected route with it
+curl http://127.0.0.1:8000/users/me -H "Authorization: Bearer $token"
 ```
+
+In Swagger UI, the **Authorize** button logs you in with your email and password, and the docs send the token with every request after that.
 
 ## Project structure
 
@@ -152,12 +178,13 @@ scriptdeck/
 │       ├── config.py           # Settings read from environment variables and .env
 │       ├── routers/            # API endpoints, one router per resource
 │       │   ├── __init__.py     # Makes routers/ a Python package
-│       │   ├── auth.py         # /auth endpoints (registration)
+│       │   ├── auth.py         # /auth endpoints (registration and login)
 │       │   ├── creators.py     # /creators endpoints
-│       │   └── scripts.py      # /scripts endpoints
-│       ├── dependencies.py     # Shared FastAPI dependencies (SessionDep, ScriptDep, CreatorDep)
-│       ├── services.py         # Script and user operations shared by the API and the CLI (service layer)
-│       ├── security.py         # Password hashing and verification with Argon2id (pwdlib)
+│       │   ├── scripts.py      # /scripts endpoints
+│       │   └── users.py        # /users endpoints (the logged-in user)
+│       ├── dependencies.py     # Shared FastAPI dependencies (SessionDep, ScriptDep, CreatorDep, CurrentUser)
+│       ├── services.py         # Service layer: script rules, registration and login checks
+│       ├── security.py         # Password hashing (Argon2id) and signed access tokens (JWT)
 │       ├── orm/                # SQLAlchemy ORM: engine, sessions and models
 │       │   ├── __init__.py     # Makes orm/ a Python package
 │       │   ├── models.py       # Script, Creator and User models: the source of truth for the schema
@@ -191,6 +218,18 @@ CLI command  → cli.py ─┘
 - `services.py` holds the script rules: the creator must exist, and status changes follow the state machine.
 - It raises domain errors (`CreatorNotFoundError`, `InvalidTransitionError`), and each entry point translates them: the API into HTTP status codes (422, 409), the CLI into a message and exit code 1.
 - Registration follows the same pattern: `register_user` lowercases the email, raises `EmailAlreadyRegisteredError` if it is taken (the API returns 409), and stores only the password hash. Hashing lives in `security.py`, so the rest of the app never touches the hashing library.
+- Login splits the work the same way: `authenticate_user` returns the user or `None`, and the router turns `None` into the generic 401 and creates the token with `create_access_token`.
+- Protected routes declare `user: CurrentUser`. Before the route runs, the `get_current_user` dependency checks the request in three steps, and any failure stops it with a 401:
+
+```
+Authorization: Bearer <token>
+  → OAuth2PasswordBearer   no header             → 401
+  → decode_access_token    forged or expired     → 401
+  → db.get(User, id)       user no longer exists → 401
+  → the route receives the User
+```
+
+- `security.py` raises PyJWT's `InvalidTokenError` and knows nothing about HTTP: the dependency translates it into the 401, the same way the routers translate the service errors.
 - The API gets its session from `SessionDep`, which opens one session per request (`get_db`) and always closes it. The CLI opens its own with `with SessionLocal() as db:`.
 - `ScriptDep` and `CreatorDep` load the resource from the path or stop the request with a 404 (`get_script_or_404`, `get_creator_or_404`).
 - The `/creators` endpoints are simpler and still use the ORM session directly from their router.
@@ -206,9 +245,10 @@ CLI command  → cli.py ─┘
 ## Development
 
 ```bash
-# Lint and format
-ruff check .
-ruff format .
+# Lint and format: fix what can be fixed, format, then check again
+uv run ruff check --fix .
+uv run ruff format .
+uv run ruff check .
 
 # Install pre-commit hooks (runs Ruff automatically before each commit)
 pre-commit install
@@ -237,6 +277,6 @@ Autogenerate writes a draft, so always review it before applying it. For example
 
 ## Project status
 
-Working CLI and REST API over PostgreSQL, with the schema versioned by Alembic migrations: full CRUD for scripts from both the CLI and the API, filtered listing, aggregate statistics, foreign keys with `ON DELETE CASCADE`, and indexes on `status` and `creator_id`. The data from the original SQLite version was copied with a one-off script and checked row by row. The API validates requests and responses with Pydantic schemas and returns proper status codes (201, 204, 404, 409, 422), and status changes follow the script state machine. Type hints across every function and zero Ruff warnings. The API is organized in routers (one per resource). The API and the CLI share a service layer for script operations, and both talk to the database through the SQLAlchemy ORM. Configuration (the database URL) is read from environment variables and a local `.env` file with pydantic-settings. Users can register: emails are unique and stored in lowercase, and passwords are stored only as Argon2id hashes.
+Working CLI and REST API over PostgreSQL, with the schema versioned by Alembic migrations: full CRUD for scripts from both the CLI and the API, filtered listing, aggregate statistics, foreign keys with `ON DELETE CASCADE`, and indexes on `status` and `creator_id`. The data from the original SQLite version was copied with a one-off script and checked row by row. The API validates requests and responses with Pydantic schemas and returns proper status codes (201, 204, 404, 409, 422), and status changes follow the script state machine. Type hints across every function and zero Ruff warnings. The API is organized in routers (one per resource). The API and the CLI share a service layer for script operations, and both talk to the database through the SQLAlchemy ORM. Configuration (the database URL and the key that signs tokens) is read from environment variables and a local `.env` file with pydantic-settings. Users can register: emails are unique and stored in lowercase, and passwords are stored only as Argon2id hashes. They can log in to get a signed JWT access token that expires after 30 minutes, and protected routes check it through a FastAPI dependency, starting with `GET /users/me`.
 
-Built as a learning project while working through a backend engineering roadmap. Next steps: JWT login and protected routes, a test suite with pytest and a public deployment.
+Built as a learning project while working through a backend engineering roadmap. Next steps: roles and ownership (each user works only with their own scripts), a test suite with pytest and a public deployment.
