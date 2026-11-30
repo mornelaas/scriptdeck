@@ -1,12 +1,16 @@
 from typing import Annotated
 
 from fastapi import Depends, HTTPException
+from fastapi.security import OAuth2PasswordBearer
+from jwt import InvalidTokenError
 from sqlalchemy.orm import Session
 
-from .orm.models import Creator, Script
+from .orm.models import Creator, Script, User
 from .orm.session import get_db
+from .security import decode_access_token
 
 SessionDep = Annotated[Session, Depends(get_db)]
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/token")
 
 
 def get_script_or_404(script_id: int, db: SessionDep) -> Script:
@@ -29,3 +33,28 @@ def get_creator_or_404(creator_id: int, db: SessionDep) -> Creator:
 
 
 CreatorDep = Annotated[Creator, Depends(get_creator_or_404)]
+
+
+def get_current_user(
+    token: Annotated[str, Depends(oauth2_scheme)], db: SessionDep
+) -> User:
+    """Return the user who sent the request, or stop it with a 401."""
+    credentials_error = HTTPException(
+        status_code=401,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+    try:
+        user_id = decode_access_token(token)
+    except InvalidTokenError as error:
+        raise credentials_error from error
+
+    user = db.get(User, user_id)
+    if user is None:
+        raise credentials_error
+
+    return user
+
+
+CurrentUser = Annotated[User, Depends(get_current_user)]
