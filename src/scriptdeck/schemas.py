@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-from scriptdeck.models import ScriptStatus
+from scriptdeck.models import ScriptStatus, UserRole
 
 
 class ScriptBase(BaseModel):
@@ -67,6 +67,7 @@ class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     email: EmailStr
+    role: UserRole
     created_at: datetime
 
 
