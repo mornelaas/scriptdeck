@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .models import ScriptStatus, can_transition
+from .models import ScriptStatus, UserRole, can_transition
 from .orm.models import Creator, Script, User
 from .schemas import ScriptCreate, ScriptUpdate, UserCreate
 from .security import DUMMY_HASH, hash_password, verify_password
@@ -13,6 +13,10 @@ from .security import DUMMY_HASH, hash_password, verify_password
 
 class CreatorNotFoundError(Exception):
     """Raised when a creator_id does not match any creator."""
+
+
+class UserNotFoundError(Exception):
+    """Raised when a user is not found."""
 
 
 class InvalidTransitionError(Exception):
@@ -155,3 +159,26 @@ def authenticate_user(db: Session, email: str, password: str) -> User | None:
         return None
 
     return user
+
+
+def promote_to_admin(db: Session, email: str) -> bool:
+    """Promote an existing user to admin role."""
+    existing_user = _get_user_by_email(db=db, email=email.lower())
+
+    if existing_user is None:
+        raise UserNotFoundError(f"User {email} doesn't exist.")
+
+    if existing_user.role == UserRole.AGENCY_ADMIN:
+        return False
+
+    existing_user.role = UserRole.AGENCY_ADMIN
+    db.commit()
+
+    return True
+
+
+def list_users(db: Session) -> Sequence[User]:
+    """Return all users."""
+    stmt = select(User).order_by(User.id)
+
+    return db.scalars(stmt).all()

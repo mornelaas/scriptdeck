@@ -5,6 +5,7 @@ from fastapi.security import OAuth2PasswordBearer
 from jwt import InvalidTokenError
 from sqlalchemy.orm import Session
 
+from .models import UserRole
 from .orm.models import Creator, Script, User
 from .orm.session import get_db
 from .security import decode_access_token
@@ -58,3 +59,12 @@ def get_current_user(
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+def require_admin(user: CurrentUser) -> User:
+    """Return the user if they are an agency_admin, or stop the request with a 403."""
+
+    if user.role != UserRole.AGENCY_ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    return user

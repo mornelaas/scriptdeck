@@ -4,7 +4,7 @@ from sqlalchemy import DateTime, ForeignKey, MetaData, func
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-from ..models import ScriptStatus
+from ..models import ScriptStatus, UserRole
 
 
 class Base(DeclarativeBase):
@@ -80,6 +80,13 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(unique=True)
     hashed_password: Mapped[str]
+    role: Mapped[UserRole] = mapped_column(
+        SAEnum(
+            UserRole,
+            values_callable=lambda enum: [member.value for member in enum],
+        ),
+        server_default="creator",
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.current_timestamp()
     )

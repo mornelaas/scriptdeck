@@ -21,5 +21,10 @@ def can_transition(current: ScriptStatus, new: ScriptStatus) -> bool:
 
 
 def is_valid_handle(handle: str) -> bool:
-    """Return True if a creator handle start with @."""
+    """Return True if a creator handle starts with @."""
     return handle.startswith("@")
+
+
+class UserRole(Enum):
+    CREATOR = "creator"
+    AGENCY_ADMIN = "agency_admin"
