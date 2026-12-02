@@ -44,9 +44,9 @@ def list_all(
 @app.command()
 def add(
     title: str,
+    creator_id: int,
     platform: str | None = None,
     hook: str | None = None,
-    creator_id: int | None = None,
 ) -> None:
     """Create a new script. It always starts in the 'idea' status."""
     try:

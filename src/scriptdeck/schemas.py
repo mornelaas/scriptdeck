@@ -10,7 +10,7 @@ class ScriptBase(BaseModel):
     platform: str | None = None
     hook: str | None = None
     notes: str | None = None
-    creator_id: int | None = None
+    creator_id: int
 
 
 class ScriptCreate(ScriptBase):
