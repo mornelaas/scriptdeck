@@ -8,11 +8,13 @@ from .schemas import ScriptCreate, ScriptUpdate
 from .services import (
     CreatorNotFoundError,
     InvalidTransitionError,
+    UserNotFoundError,
     count_scripts_by_creator,
     count_scripts_by_status,
     create_script,
     delete_script,
     list_scripts,
+    promote_to_admin,
     update_script,
 )
 
@@ -109,6 +111,22 @@ def stats() -> None:
         print("Scripts by creator:")
         for creator_id, count in count_by_creator.items():
             print(f"  {creator_id}: {count}")
+
+
+@app.command()
+def promote_admin(email: str) -> None:
+    """Promote an existing user to agency_admin."""
+    with SessionLocal() as db:
+        try:
+            promoted = promote_to_admin(db=db, email=email)
+        except UserNotFoundError as error:
+            print(error)
+            raise typer.Exit(code=1) from error
+
+        if promoted:
+            print(f"{email} is now agency_admin")
+        else:
+            print(f"{email} was already agency_admin, nothing to do")
 
 
 if __name__ == "__main__":
