@@ -175,3 +175,10 @@ def promote_to_admin(db: Session, email: str) -> bool:
     db.commit()
 
     return True
+
+
+def list_users(db: Session) -> Sequence[User]:
+    """Return all users."""
+    stmt = select(User).order_by(User.id)
+
+    return db.scalars(stmt).all()
