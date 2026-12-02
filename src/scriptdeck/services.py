@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from .models import ScriptStatus, UserRole, can_transition
 from .orm.models import Creator, Script, User
-from .schemas import ScriptCreate, ScriptUpdate, UserCreate
+from .schemas import CreatorCreate, ScriptCreate, ScriptUpdate, UserCreate
 from .security import DUMMY_HASH, hash_password, verify_password
 
 
@@ -182,3 +182,14 @@ def list_users(db: Session) -> Sequence[User]:
     stmt = select(User).order_by(User.id)
 
     return db.scalars(stmt).all()
+
+
+def create_creator(db: Session, data: CreatorCreate, owner: User) -> Creator:
+    """Create a creator. It always has an owner."""
+    creator = Creator(**data.model_dump(), owner_id=owner.id)
+
+    db.add(creator)
+    db.commit()
+    db.refresh(creator)
+
+    return creator

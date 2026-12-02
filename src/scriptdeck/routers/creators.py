@@ -5,9 +5,10 @@ from sqlalchemy import select
 
 from scriptdeck.models import is_valid_handle
 
-from ..dependencies import CreatorDep, SessionDep
+from ..dependencies import CreatorDep, CurrentUser, SessionDep
 from ..orm.models import Creator, Script
 from ..schemas import CreatorCreate, CreatorOut, CreatorUpdate, ScriptOut
+from ..services import create_creator
 
 router = APIRouter(prefix="/creators", tags=["creators"])
 
@@ -28,13 +29,11 @@ def read_creator_scripts(creator: CreatorDep) -> list[Script]:
 
 
 @router.post("", response_model=CreatorOut, status_code=201)
-def create_a_creator(creator: CreatorCreate, db: SessionDep) -> Creator:
-    """Create a new creator."""
-    new_creator = Creator(**creator.model_dump())
-    db.add(new_creator)
-    db.commit()
-    db.refresh(new_creator)
-    return new_creator
+def create_a_creator(
+    creator: CreatorCreate, user: CurrentUser, db: SessionDep
+) -> Creator:
+    """Create a new creator owned by the user who sends the request."""
+    return create_creator(db=db, data=creator, owner=user)
 
 
 @router.patch("/{creator_id}", response_model=CreatorOut, status_code=200)
