@@ -2,7 +2,7 @@ from collections.abc import Sequence
 
 from fastapi import APIRouter, HTTPException
 
-from ..dependencies import ScriptDep, SessionDep
+from ..dependencies import CurrentUser, ScriptDep, SessionDep
 from ..models import ScriptStatus
 from ..orm.models import Creator, Script
 from ..schemas import ScriptCreate, ScriptOut, ScriptUpdate
@@ -21,12 +21,15 @@ router = APIRouter(prefix="/scripts", tags=["scripts"])
 @router.get("", response_model=list[ScriptOut])
 def read_scripts(
     db: SessionDep,
+    user: CurrentUser,
     status: ScriptStatus | None = None,
     creator_id: int | None = None,
     platform: str | None = None,
 ) -> Sequence[Script]:
-    """Return all scripts, optionally filtered by status, creator and platform."""
-    return list_scripts(db=db, status=status, creator_id=creator_id, platform=platform)
+    """Return the scripts the user can see, filtered by status, creator and platform."""
+    return list_scripts(
+        db=db, user=user, status=status, creator_id=creator_id, platform=platform
+    )
 
 
 @router.get("/{script_id}", response_model=ScriptOut)

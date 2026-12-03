@@ -1,25 +1,23 @@
 from collections.abc import Sequence
 
 from fastapi import APIRouter, HTTPException
-from sqlalchemy import select
 
 from scriptdeck.models import is_valid_handle
 
 from ..dependencies import CreatorDep, CurrentUser, SessionDep
 from ..orm.models import Creator, Script
 from ..schemas import CreatorCreate, CreatorOut, CreatorUpdate, ScriptOut
-from ..services import create_creator
+from ..services import create_creator, list_creators
 
 router = APIRouter(prefix="/creators", tags=["creators"])
 
 
 @router.get("", response_model=list[CreatorOut])
-def read_creators(db: SessionDep, niche: str | None = None) -> Sequence[Creator]:
-    """Return all creators, optionally filtered by niche."""
-    stmt = select(Creator).order_by(Creator.id)
-    if niche is not None:
-        stmt = stmt.where(Creator.niche == niche)
-    return db.scalars(stmt).all()
+def read_creators(
+    db: SessionDep, user: CurrentUser, niche: str | None = None
+) -> Sequence[Creator]:
+    """Return the creators the user can see, optionally filtered by niche."""
+    return list_creators(db=db, user=user, niche=niche)
 
 
 @router.get("/{creator_id}/scripts", response_model=list[ScriptOut])

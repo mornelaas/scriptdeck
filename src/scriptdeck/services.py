@@ -114,18 +114,41 @@ def create_script(db: Session, data: ScriptCreate) -> Script:
 
 def list_scripts(
     db: Session,
+    user: User | None,
     status: ScriptStatus | None = None,
     creator_id: int | None = None,
     platform: str | None = None,
 ) -> Sequence[Script]:
-    """Return all scripts, optionally filtered by status, creator and platform."""
+    """Return the scripts the user can see, filtered by status, creator and platform."""
     stmt = select(Script).order_by(Script.id)
+    owner_id = _owner_filter(user)
+
+    if owner_id is not None:
+        stmt = stmt.join(Script.creator).where(Creator.owner_id == owner_id)
+
     if status is not None:
         stmt = stmt.where(Script.status == status)
     if creator_id is not None:
         stmt = stmt.where(Script.creator_id == creator_id)
     if platform is not None:
         stmt = stmt.where(Script.platform == platform)
+
+    return db.scalars(stmt).all()
+
+
+def list_creators(
+    db: Session, user: User | None, niche: str | None = None
+) -> Sequence[Creator]:
+    """Return the creators the user can see, optionally filtered by niche."""
+    stmt = select(Creator).order_by(Creator.id)
+    owner_id = _owner_filter(user)
+
+    if owner_id is not None:
+        stmt = stmt.where(Creator.owner_id == owner_id)
+
+    if niche is not None:
+        stmt = stmt.where(Creator.niche == niche)
+
     return db.scalars(stmt).all()
 
 

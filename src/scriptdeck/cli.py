@@ -30,8 +30,10 @@ def list_all(
     """List scripts, optionally filtered by status, creator and platform."""
 
     with SessionLocal() as db:
+        # user=None: only people with access to the server can run the CLI,
+        # so it acts as the local admin and sees everything.
         scripts = list_scripts(
-            db=db, status=status, creator_id=creator_id, platform=platform
+            db=db, user=None, status=status, creator_id=creator_id, platform=platform
         )
 
     for script in scripts:
