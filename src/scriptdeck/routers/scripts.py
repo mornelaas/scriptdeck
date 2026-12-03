@@ -30,11 +30,8 @@ def read_scripts(
 
 
 @router.get("/{script_id}", response_model=ScriptOut)
-def read_script(script_id: int, db: SessionDep) -> Script:
+def read_script(script: ScriptDep) -> Script:
     """Return a single script by its id."""
-    script = db.get(Script, script_id)
-    if script is None:
-        raise HTTPException(status_code=404, detail="Script not found")
     return script
 
 

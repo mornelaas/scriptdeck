@@ -27,6 +27,43 @@ class EmailAlreadyRegisteredError(Exception):
     """Raised when someone tries to register an email that is already in use."""
 
 
+class ScriptNotFoundError(Exception):
+    """Raised when a script does not exist or the user cannot see it."""
+
+
+def _owner_filter(user: User | None) -> int | None:
+    """Return the owner_id the user is limited to, or None if they see everything."""
+    if user is None or user.role == UserRole.AGENCY_ADMIN:
+        return None
+    return user.id
+
+
+def get_script_for_user(db: Session, script_id: int, user: User | None) -> Script:
+    """Return the script if the user can see it, or raise ScriptNotFoundError."""
+    script = db.get(Script, script_id)
+    if script is None:
+        raise ScriptNotFoundError(f"Script {script_id} not found")
+
+    owner_id = _owner_filter(user)
+    if owner_id is not None and script.creator.owner_id != owner_id:
+        raise ScriptNotFoundError(f"Script {script_id} not found")
+
+    return script
+
+
+def get_creator_for_user(db: Session, creator_id: int, user: User | None) -> Creator:
+    """Return the Creator if the user can see it, or raise ScriptNotFoundError."""
+    creator = db.get(Creator, creator_id)
+    if creator is None:
+        raise CreatorNotFoundError(f"Creator {creator_id} not found")
+
+    owner_id = _owner_filter(user)
+    if owner_id is not None and creator.owner_id != owner_id:
+        raise CreatorNotFoundError(f"Creator {creator_id} not found")
+
+    return creator
+
+
 def _ensure_creator_exists(db: Session, creator_id: int | None) -> None:
     """Raise CreatorNotFoundError if creator_id points to no creator."""
     if creator_id is not None and db.get(Creator, creator_id) is None:
