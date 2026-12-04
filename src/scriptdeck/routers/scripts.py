@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException
 
 from ..dependencies import CurrentUser, ScriptDep, SessionDep
 from ..models import ScriptStatus
-from ..orm.models import Creator, Script
+from ..orm.models import Script
 from ..schemas import ScriptCreate, ScriptOut, ScriptUpdate
 from ..services import (
     CreatorNotFoundError,
@@ -12,6 +12,7 @@ from ..services import (
     create_script,
     delete_script,
     list_scripts,
+    replace_script,
     update_script,
 )
 
@@ -39,31 +40,32 @@ def read_script(script: ScriptDep) -> Script:
 
 
 @router.post("", response_model=ScriptOut, status_code=201)
-def create_a_script(script: ScriptCreate, db: SessionDep) -> Script:
+def create_a_script(script: ScriptCreate, db: SessionDep, user: CurrentUser) -> Script:
     """Create a new script. It always starts in the 'idea' status."""
     try:
-        return create_script(db, script)
+        return create_script(db=db, data=script, user=user)
     except CreatorNotFoundError as error:
         raise HTTPException(status_code=422, detail="Creator not found") from error
 
 
 @router.put("/{script_id}", response_model=ScriptOut)
-def replace_a_script(script: ScriptDep, data: ScriptCreate, db: SessionDep) -> Script:
-    """Replace the whole content of a script. The status is kept as it is."""
-    if data.creator_id is not None and db.get(Creator, data.creator_id) is None:
-        raise HTTPException(status_code=422, detail="Creator not found")
-    for field, value in data.model_dump().items():
-        setattr(script, field, value)
-    db.commit()
-    db.refresh(script)
-    return script
+def replace_a_script(
+    script: ScriptDep, data: ScriptCreate, db: SessionDep, user: CurrentUser
+) -> Script:
+    """Replace the whole script with the new version."""
+    try:
+        return replace_script(db=db, script=script, data=data, user=user)
+    except CreatorNotFoundError as error:
+        raise HTTPException(status_code=422, detail="Creator not found") from error
 
 
 @router.patch("/{script_id}", response_model=ScriptOut)
-def update_a_script(script: ScriptDep, changes: ScriptUpdate, db: SessionDep) -> Script:
+def update_a_script(
+    script: ScriptDep, changes: ScriptUpdate, db: SessionDep, user: CurrentUser
+) -> Script:
     """Update only the fields the client sends."""
     try:
-        return update_script(db, script, changes)
+        return update_script(db=db, script=script, changes=changes, user=user)
     except CreatorNotFoundError as error:
         raise HTTPException(status_code=422, detail="Creator not found") from error
     except InvalidTransitionError as error:

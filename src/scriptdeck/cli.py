@@ -61,7 +61,7 @@ def add(
 
     with SessionLocal() as db:
         try:
-            script = create_script(db=db, data=data)
+            script = create_script(db=db, data=data, user=None)
         except CreatorNotFoundError as error:
             print(error)
             raise typer.Exit(code=1) from error
@@ -79,7 +79,9 @@ def update(script_id: int, status: ScriptStatus) -> None:
             raise typer.Exit(code=1)
 
         try:
-            update_script(db, script, ScriptUpdate(status=status))
+            update_script(
+                db=db, script=script, changes=ScriptUpdate(status=status), user=None
+            )
         except InvalidTransitionError as error:
             print(error)
             raise typer.Exit(code=1) from error

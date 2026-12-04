@@ -64,16 +64,13 @@ def get_creator_for_user(db: Session, creator_id: int, user: User | None) -> Cre
     return creator
 
 
-def _ensure_creator_exists(db: Session, creator_id: int | None) -> None:
-    """Raise CreatorNotFoundError if creator_id points to no creator."""
-    if creator_id is not None and db.get(Creator, creator_id) is None:
-        raise CreatorNotFoundError(f"Creator {creator_id} not found")
-
-
-def update_script(db: Session, script: Script, changes: ScriptUpdate) -> Script:
+def update_script(
+    db: Session, script: Script, changes: ScriptUpdate, user: User | None
+) -> Script:
     """Apply only the fields that were sent, following the business rules."""
 
-    _ensure_creator_exists(db, changes.creator_id)
+    if changes.creator_id is not None:
+        get_creator_for_user(db=db, creator_id=changes.creator_id, user=user)
 
     if changes.status is not None:
         allowed = can_transition(script.status, changes.status)
@@ -93,15 +90,30 @@ def update_script(db: Session, script: Script, changes: ScriptUpdate) -> Script:
     return script
 
 
+def replace_script(
+    db: Session, script: Script, data: ScriptCreate, user: User | None
+) -> Script:
+    """Replace all the fields of a script if the user can see its creator."""
+    get_creator_for_user(db=db, creator_id=data.creator_id, user=user)
+
+    for field, value in data.model_dump().items():
+        setattr(script, field, value)
+
+    db.commit()
+    db.refresh(script)
+
+    return script
+
+
 def delete_script(db: Session, script: Script) -> None:
     """Delete the given script from the database."""
     db.delete(script)
     db.commit()
 
 
-def create_script(db: Session, data: ScriptCreate) -> Script:
+def create_script(db: Session, data: ScriptCreate, user: User | None) -> Script:
     """Create a script. It always starts in the 'idea' status."""
-    _ensure_creator_exists(db, data.creator_id)
+    get_creator_for_user(db=db, creator_id=data.creator_id, user=user)
 
     script = Script(**data.model_dump())
 
