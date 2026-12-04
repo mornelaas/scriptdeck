@@ -30,6 +30,7 @@ class Creator(Base):
     name: Mapped[str]
     niche: Mapped[str | None]
     handle: Mapped[str | None]
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.current_timestamp()
     )
@@ -65,11 +66,11 @@ class Script(Base):
         server_default=func.current_timestamp(),
         onupdate=func.current_timestamp(),
     )
-    creator_id: Mapped[int | None] = mapped_column(
+    creator_id: Mapped[int] = mapped_column(
         ForeignKey("creators.id", ondelete="CASCADE"), index=True
     )
 
-    creator: Mapped["Creator | None"] = relationship(back_populates="scripts")
+    creator: Mapped["Creator"] = relationship(back_populates="scripts")
 
 
 class User(Base):

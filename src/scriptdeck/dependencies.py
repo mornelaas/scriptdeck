@@ -9,31 +9,15 @@ from .models import UserRole
 from .orm.models import Creator, Script, User
 from .orm.session import get_db
 from .security import decode_access_token
+from .services import (
+    CreatorNotFoundError,
+    ScriptNotFoundError,
+    get_creator_for_user,
+    get_script_for_user,
+)
 
 SessionDep = Annotated[Session, Depends(get_db)]
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/token")
-
-
-def get_script_or_404(script_id: int, db: SessionDep) -> Script:
-    """Load the script with this id, or stop the request with a 404."""
-    script = db.get(Script, script_id)
-    if script is None:
-        raise HTTPException(status_code=404, detail="Script not found")
-    return script
-
-
-ScriptDep = Annotated[Script, Depends(get_script_or_404)]
-
-
-def get_creator_or_404(creator_id: int, db: SessionDep) -> Creator:
-    """Load the creator with this id, or stop the request with a 404."""
-    creator = db.get(Creator, creator_id)
-    if creator is None:
-        raise HTTPException(status_code=404, detail="Creator not found")
-    return creator
-
-
-CreatorDep = Annotated[Creator, Depends(get_creator_or_404)]
 
 
 def get_current_user(
@@ -68,3 +52,25 @@ def require_admin(user: CurrentUser) -> User:
         raise HTTPException(status_code=403, detail="Admin access required")
 
     return user
+
+
+def get_script_or_404(script_id: int, db: SessionDep, user: CurrentUser) -> Script:
+    """Load the script if the user can see it, or stop the request with a 404."""
+    try:
+        return get_script_for_user(db, script_id, user)
+    except ScriptNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Script not found") from error
+
+
+ScriptDep = Annotated[Script, Depends(get_script_or_404)]
+
+
+def get_creator_or_404(creator_id: int, db: SessionDep, user: CurrentUser) -> Creator:
+    """Load the creator if the user can see it, or stop the request with a 404."""
+    try:
+        return get_creator_for_user(db, creator_id, user)
+    except CreatorNotFoundError as error:
+        raise HTTPException(status_code=404, detail="Creator not found") from error
+
+
+CreatorDep = Annotated[Creator, Depends(get_creator_or_404)]

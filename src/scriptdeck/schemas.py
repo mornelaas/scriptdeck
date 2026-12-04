@@ -10,7 +10,7 @@ class ScriptBase(BaseModel):
     platform: str | None = None
     hook: str | None = None
     notes: str | None = None
-    creator_id: int | None = None
+    creator_id: int
 
 
 class ScriptCreate(ScriptBase):
@@ -53,6 +53,7 @@ class CreatorUpdate(BaseModel):
 class CreatorOut(CreatorBase):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    owner_id: int
     created_at: datetime
 
 

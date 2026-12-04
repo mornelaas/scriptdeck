@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from .models import ScriptStatus, UserRole, can_transition
 from .orm.models import Creator, Script, User
-from .schemas import ScriptCreate, ScriptUpdate, UserCreate
+from .schemas import CreatorCreate, ScriptCreate, ScriptUpdate, UserCreate
 from .security import DUMMY_HASH, hash_password, verify_password
 
 
@@ -27,16 +27,50 @@ class EmailAlreadyRegisteredError(Exception):
     """Raised when someone tries to register an email that is already in use."""
 
 
-def _ensure_creator_exists(db: Session, creator_id: int | None) -> None:
-    """Raise CreatorNotFoundError if creator_id points to no creator."""
-    if creator_id is not None and db.get(Creator, creator_id) is None:
+class ScriptNotFoundError(Exception):
+    """Raised when a script does not exist or the user cannot see it."""
+
+
+def _owner_filter(user: User | None) -> int | None:
+    """Return the owner_id the user is limited to, or None if they see everything."""
+    if user is None or user.role == UserRole.AGENCY_ADMIN:
+        return None
+    return user.id
+
+
+def get_script_for_user(db: Session, script_id: int, user: User | None) -> Script:
+    """Return the script if the user can see it, or raise ScriptNotFoundError."""
+    script = db.get(Script, script_id)
+    if script is None:
+        raise ScriptNotFoundError(f"Script {script_id} not found")
+
+    owner_id = _owner_filter(user)
+    if owner_id is not None and script.creator.owner_id != owner_id:
+        raise ScriptNotFoundError(f"Script {script_id} not found")
+
+    return script
+
+
+def get_creator_for_user(db: Session, creator_id: int, user: User | None) -> Creator:
+    """Return the Creator if the user can see it, or raise ScriptNotFoundError."""
+    creator = db.get(Creator, creator_id)
+    if creator is None:
         raise CreatorNotFoundError(f"Creator {creator_id} not found")
 
+    owner_id = _owner_filter(user)
+    if owner_id is not None and creator.owner_id != owner_id:
+        raise CreatorNotFoundError(f"Creator {creator_id} not found")
 
-def update_script(db: Session, script: Script, changes: ScriptUpdate) -> Script:
+    return creator
+
+
+def update_script(
+    db: Session, script: Script, changes: ScriptUpdate, user: User | None
+) -> Script:
     """Apply only the fields that were sent, following the business rules."""
 
-    _ensure_creator_exists(db, changes.creator_id)
+    if changes.creator_id is not None:
+        get_creator_for_user(db=db, creator_id=changes.creator_id, user=user)
 
     if changes.status is not None:
         allowed = can_transition(script.status, changes.status)
@@ -56,15 +90,30 @@ def update_script(db: Session, script: Script, changes: ScriptUpdate) -> Script:
     return script
 
 
+def replace_script(
+    db: Session, script: Script, data: ScriptCreate, user: User | None
+) -> Script:
+    """Replace all the fields of a script if the user can see its creator."""
+    get_creator_for_user(db=db, creator_id=data.creator_id, user=user)
+
+    for field, value in data.model_dump().items():
+        setattr(script, field, value)
+
+    db.commit()
+    db.refresh(script)
+
+    return script
+
+
 def delete_script(db: Session, script: Script) -> None:
     """Delete the given script from the database."""
     db.delete(script)
     db.commit()
 
 
-def create_script(db: Session, data: ScriptCreate) -> Script:
+def create_script(db: Session, data: ScriptCreate, user: User | None) -> Script:
     """Create a script. It always starts in the 'idea' status."""
-    _ensure_creator_exists(db, data.creator_id)
+    get_creator_for_user(db=db, creator_id=data.creator_id, user=user)
 
     script = Script(**data.model_dump())
 
@@ -77,18 +126,41 @@ def create_script(db: Session, data: ScriptCreate) -> Script:
 
 def list_scripts(
     db: Session,
+    user: User | None,
     status: ScriptStatus | None = None,
     creator_id: int | None = None,
     platform: str | None = None,
 ) -> Sequence[Script]:
-    """Return all scripts, optionally filtered by status, creator and platform."""
+    """Return the scripts the user can see, filtered by status, creator and platform."""
     stmt = select(Script).order_by(Script.id)
+    owner_id = _owner_filter(user)
+
+    if owner_id is not None:
+        stmt = stmt.join(Script.creator).where(Creator.owner_id == owner_id)
+
     if status is not None:
         stmt = stmt.where(Script.status == status)
     if creator_id is not None:
         stmt = stmt.where(Script.creator_id == creator_id)
     if platform is not None:
         stmt = stmt.where(Script.platform == platform)
+
+    return db.scalars(stmt).all()
+
+
+def list_creators(
+    db: Session, user: User | None, niche: str | None = None
+) -> Sequence[Creator]:
+    """Return the creators the user can see, optionally filtered by niche."""
+    stmt = select(Creator).order_by(Creator.id)
+    owner_id = _owner_filter(user)
+
+    if owner_id is not None:
+        stmt = stmt.where(Creator.owner_id == owner_id)
+
+    if niche is not None:
+        stmt = stmt.where(Creator.niche == niche)
+
     return db.scalars(stmt).all()
 
 
@@ -182,3 +254,14 @@ def list_users(db: Session) -> Sequence[User]:
     stmt = select(User).order_by(User.id)
 
     return db.scalars(stmt).all()
+
+
+def create_creator(db: Session, data: CreatorCreate, owner: User) -> Creator:
+    """Create a creator. It always has an owner."""
+    creator = Creator(**data.model_dump(), owner_id=owner.id)
+
+    db.add(creator)
+    db.commit()
+    db.refresh(creator)
+
+    return creator

@@ -30,8 +30,10 @@ def list_all(
     """List scripts, optionally filtered by status, creator and platform."""
 
     with SessionLocal() as db:
+        # user=None: only people with access to the server can run the CLI,
+        # so it acts as the local admin and sees everything.
         scripts = list_scripts(
-            db=db, status=status, creator_id=creator_id, platform=platform
+            db=db, user=None, status=status, creator_id=creator_id, platform=platform
         )
 
     for script in scripts:
@@ -44,9 +46,9 @@ def list_all(
 @app.command()
 def add(
     title: str,
+    creator_id: int,
     platform: str | None = None,
     hook: str | None = None,
-    creator_id: int | None = None,
 ) -> None:
     """Create a new script. It always starts in the 'idea' status."""
     try:
@@ -59,7 +61,7 @@ def add(
 
     with SessionLocal() as db:
         try:
-            script = create_script(db=db, data=data)
+            script = create_script(db=db, data=data, user=None)
         except CreatorNotFoundError as error:
             print(error)
             raise typer.Exit(code=1) from error
@@ -77,7 +79,9 @@ def update(script_id: int, status: ScriptStatus) -> None:
             raise typer.Exit(code=1)
 
         try:
-            update_script(db, script, ScriptUpdate(status=status))
+            update_script(
+                db=db, script=script, changes=ScriptUpdate(status=status), user=None
+            )
         except InvalidTransitionError as error:
             print(error)
             raise typer.Exit(code=1) from error
