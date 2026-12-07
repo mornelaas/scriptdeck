@@ -1,8 +1,9 @@
 """Business operations for scripts, creators and users."""
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
 from .models import ScriptStatus, UserRole, can_transition
@@ -38,27 +39,40 @@ def _owner_filter(user: User | None) -> int | None:
     return user.id
 
 
-def get_script_for_user(db: Session, script_id: int, user: User | None) -> Script:
-    """Return the script if the user can see it, or raise ScriptNotFoundError."""
-    script = db.get(Script, script_id)
-    if script is None:
-        raise ScriptNotFoundError(f"Script {script_id} not found")
+def _creator_visible_to(user: User | None) -> ColumnElement[bool]:
+    """Return the condition a creator must meet for this user to see it."""
+    condition: ColumnElement[bool] = Creator.deleted_at.is_(None)
 
     owner_id = _owner_filter(user)
-    if owner_id is not None and script.creator.owner_id != owner_id:
+    if owner_id is not None:
+        condition = condition & (Creator.owner_id == owner_id)
+
+    return condition
+
+
+def get_script_for_user(db: Session, script_id: int, user: User | None) -> Script:
+    """Return the script if the user can see it, or raise ScriptNotFoundError."""
+    stmt = (
+        select(Script)
+        .join(Script.creator)
+        .where(Script.id == script_id, _creator_visible_to(user=user))
+    )
+    script = db.scalar(stmt)
+
+    if script is None:
         raise ScriptNotFoundError(f"Script {script_id} not found")
 
     return script
 
 
 def get_creator_for_user(db: Session, creator_id: int, user: User | None) -> Creator:
-    """Return the Creator if the user can see it, or raise ScriptNotFoundError."""
-    creator = db.get(Creator, creator_id)
-    if creator is None:
-        raise CreatorNotFoundError(f"Creator {creator_id} not found")
+    """Return the creator if the user can see it, or raise CreatorNotFoundError."""
+    stmt = select(Creator).where(
+        Creator.id == creator_id, _creator_visible_to(user=user)
+    )
+    creator = db.scalar(stmt)
 
-    owner_id = _owner_filter(user)
-    if owner_id is not None and creator.owner_id != owner_id:
+    if creator is None:
         raise CreatorNotFoundError(f"Creator {creator_id} not found")
 
     return creator
@@ -133,10 +147,8 @@ def list_scripts(
 ) -> Sequence[Script]:
     """Return the scripts the user can see, filtered by status, creator and platform."""
     stmt = select(Script).order_by(Script.id)
-    owner_id = _owner_filter(user)
 
-    if owner_id is not None:
-        stmt = stmt.join(Script.creator).where(Creator.owner_id == owner_id)
+    stmt = stmt.join(Script.creator).where(_creator_visible_to(user=user))
 
     if status is not None:
         stmt = stmt.where(Script.status == status)
@@ -153,10 +165,8 @@ def list_creators(
 ) -> Sequence[Creator]:
     """Return the creators the user can see, optionally filtered by niche."""
     stmt = select(Creator).order_by(Creator.id)
-    owner_id = _owner_filter(user)
 
-    if owner_id is not None:
-        stmt = stmt.where(Creator.owner_id == owner_id)
+    stmt = stmt.where(_creator_visible_to(user=user))
 
     if niche is not None:
         stmt = stmt.where(Creator.niche == niche)
@@ -165,9 +175,11 @@ def list_creators(
 
 
 def count_scripts_by_status(db: Session) -> dict[ScriptStatus, int]:
-    """Return how many scripts there are in each status."""
+    """Return how many visible scripts there are in each status."""
     stmt = (
         select(Script.status, func.count())
+        .join(Script.creator)
+        .where(_creator_visible_to(user=None))
         .group_by(Script.status)
         .order_by(Script.status)
     )
@@ -181,9 +193,11 @@ def count_scripts_by_status(db: Session) -> dict[ScriptStatus, int]:
 
 
 def count_scripts_by_creator(db: Session) -> dict[int | None, int]:
-    """Return how many scripts each creator has (None means no creator)."""
+    """Return how many visible scripts each creator has (None means no creator)."""
     stmt = (
         select(Script.creator_id, func.count())
+        .join(Script.creator)
+        .where(_creator_visible_to(user=None))
         .group_by(Script.creator_id)
         .order_by(Script.creator_id.nulls_first())
     )
@@ -265,3 +279,9 @@ def create_creator(db: Session, data: CreatorCreate, owner: User) -> Creator:
     db.refresh(creator)
 
     return creator
+
+
+def soft_delete_creator(db: Session, creator: Creator) -> None:
+    """Soft delete the creator by stamping deleted_at with the current UTC time."""
+    creator.deleted_at = datetime.now(UTC)
+    db.commit()
