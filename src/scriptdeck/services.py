@@ -174,9 +174,11 @@ def list_creators(
 
 
 def count_scripts_by_status(db: Session) -> dict[ScriptStatus, int]:
-    """Return how many scripts there are in each status."""
+    """Return how many visible scripts there are in each status."""
     stmt = (
         select(Script.status, func.count())
+        .join(Script.creator)
+        .where(_creator_visible_to(user=None))
         .group_by(Script.status)
         .order_by(Script.status)
     )
@@ -190,9 +192,11 @@ def count_scripts_by_status(db: Session) -> dict[ScriptStatus, int]:
 
 
 def count_scripts_by_creator(db: Session) -> dict[int | None, int]:
-    """Return how many scripts each creator has (None means no creator)."""
+    """Return how many visible scripts each creator has (None means no creator)."""
     stmt = (
         select(Script.creator_id, func.count())
+        .join(Script.creator)
+        .where(_creator_visible_to(user=None))
         .group_by(Script.creator_id)
         .order_by(Script.creator_id.nulls_first())
     )

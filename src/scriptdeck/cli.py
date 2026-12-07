@@ -2,17 +2,18 @@ import typer
 from pydantic import ValidationError
 
 from .models import ScriptStatus
-from .orm.models import Script
 from .orm.session import SessionLocal
 from .schemas import ScriptCreate, ScriptUpdate
 from .services import (
     CreatorNotFoundError,
     InvalidTransitionError,
+    ScriptNotFoundError,
     UserNotFoundError,
     count_scripts_by_creator,
     count_scripts_by_status,
     create_script,
     delete_script,
+    get_script_for_user,
     list_scripts,
     promote_to_admin,
     update_script,
@@ -73,10 +74,11 @@ def add(
 def update(script_id: int, status: ScriptStatus) -> None:
     """Change the status of a script, following the state machine."""
     with SessionLocal() as db:
-        script = db.get(Script, script_id)
-        if script is None:
-            print(f"Script #{script_id} not found")
-            raise typer.Exit(code=1)
+        try:
+            script = get_script_for_user(db=db, script_id=script_id, user=None)
+        except ScriptNotFoundError as error:
+            print(error)
+            raise typer.Exit(code=1) from error
 
         try:
             update_script(
@@ -93,10 +95,11 @@ def update(script_id: int, status: ScriptStatus) -> None:
 def delete(script_id: int) -> None:
     """Delete a script for good."""
     with SessionLocal() as db:
-        script = db.get(Script, script_id)
-        if script is None:
-            print(f"Script #{script_id} not found")
-            raise typer.Exit(code=1)
+        try:
+            script = get_script_for_user(db=db, script_id=script_id, user=None)
+        except ScriptNotFoundError as error:
+            print(error)
+            raise typer.Exit(code=1) from error
 
         delete_script(db, script)
         print(f"Script #{script_id} deleted")
