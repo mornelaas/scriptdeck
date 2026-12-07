@@ -1,6 +1,7 @@
 """Business operations for scripts, creators and users."""
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
@@ -278,3 +279,9 @@ def create_creator(db: Session, data: CreatorCreate, owner: User) -> Creator:
     db.refresh(creator)
 
     return creator
+
+
+def soft_delete_creator(db: Session, creator: Creator) -> None:
+    """Soft delete the creator by stamping deleted_at with the current UTC time."""
+    creator.deleted_at = datetime.now(UTC)
+    db.commit()

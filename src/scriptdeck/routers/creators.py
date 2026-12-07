@@ -7,7 +7,7 @@ from scriptdeck.models import is_valid_handle
 from ..dependencies import CreatorDep, CurrentUser, SessionDep
 from ..orm.models import Creator, Script
 from ..schemas import CreatorCreate, CreatorOut, CreatorUpdate, ScriptOut
-from ..services import create_creator, list_creators
+from ..services import create_creator, list_creators, soft_delete_creator
 
 router = APIRouter(prefix="/creators", tags=["creators"])
 
@@ -53,3 +53,9 @@ def update_a_creator(
     db.commit()
     db.refresh(creator)
     return creator
+
+
+@router.delete("/{creator_id}", status_code=204)
+def delete_a_creator(creator: CreatorDep, db: SessionDep) -> None:
+    """Soft delete a creator: it and its scripts disappear from the API."""
+    soft_delete_creator(db=db, creator=creator)
