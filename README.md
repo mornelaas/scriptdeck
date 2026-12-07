@@ -110,7 +110,7 @@ scriptdeck promote-admin admin@example.com
 
 Run `scriptdeck --help` to see all commands, or `scriptdeck <command> --help` for details on a specific one.
 
-The CLI has full access: it sees and changes every creator's data, like an `agency_admin`, and needs no token. Anyone who can run it already has access to the server and the database.
+The CLI has full access: it sees and changes every creator's data, like an `agency_admin`, and needs no token. Anyone who can run it already has access to the server and the database. Like everyone else, it can't see [soft-deleted](#soft-delete) creators or their scripts.
 
 ### REST API
 
@@ -137,6 +137,7 @@ The API runs at http://127.0.0.1:8000. Interactive docs:
 | GET | `/creators` | List the creators you can see, optionally filtered by `niche` |
 | POST | `/creators` | Create a creator owned by you → 201 (422 if the body is invalid) |
 | PATCH | `/creators/{creator_id}` | Update only the fields sent → 200 (404 / 422 if the handle doesn't start with @) |
+| DELETE | `/creators/{creator_id}` | Soft delete a creator → 204: it and its scripts disappear from the API (404 if it doesn't exist, isn't yours or was already deleted) |
 | GET | `/creators/{creator_id}/scripts` | List a creator's scripts (404 if the creator doesn't exist or isn't yours) |
 | POST | `/auth/register` | Register a user, always as `creator` → 201 (409 if the email is already registered, 422 if the email is invalid or the password is shorter than 15 characters) |
 | POST | `/auth/token` | Log in with the OAuth2 password form (`username` = email) → 200 with a bearer access token (401 if the email or password is wrong) |
@@ -187,6 +188,7 @@ Every user has a role: `creator`, the default for new accounts, or `agency_admin
 | See scripts and creators | Only their own (others' → 404) | All | All |
 | Create a creator | Owned by them | Owned by them | — |
 | Edit a creator | Only their own (others' → 404) | Any | — |
+| Delete a creator ([soft delete](#soft-delete)) | Only their own (others' → 404) | Any | — |
 | Create, edit or move a script | Only into their own creators (others' → 422) | Into any creator | Into any creator |
 | Delete a script | Only their own (others' → 404) | Any | Any |
 | List every user (`GET /users`) | No (403) | Yes | — |
@@ -197,7 +199,17 @@ Every user has a role: `creator`, the default for new accounts, or `agency_admin
 - The role is read from the database on every request, not from the token: a demoted admin loses access right away, even with a token that hasn't expired.
 - Someone else's script or creator gets the same 404 as one that doesn't exist, so nobody can find out which IDs exist (OWASP API1, broken object level authorization). Lists never fail: they only return what you can see, so they can be empty (200 with `[]`).
 - A `creator_id` in the body follows the same idea: someone else's creator gets the same 422 `Creator not found` as one that doesn't exist.
+- A soft-deleted creator follows it too, for every role: it and its scripts look exactly like data that doesn't exist.
 - 403 is only for routes reserved to admins (function level, OWASP API5); 404 is for objects that aren't yours (object level).
+
+## Soft delete
+
+Deleting a creator doesn't remove its row: `DELETE /creators/{creator_id}` stamps `creators.deleted_at` with the current time (UTC), so a mistake can be undone.
+
+- A deleted creator and its scripts disappear for everyone, admins and the CLI included: lookups by ID return 404 (the CLI prints "Script 65 not found" and exits with code 1), lists and `scriptdeck stats` leave them out, and a `creator_id` that points to it in a body gets 422.
+- One rule decides what is visible: `_creator_visible_to(user)` in `services.py` builds the SQL condition (not deleted, plus the owner for a `creator`), and every query that reads creators or scripts applies it. Scripts have no `deleted_at` of their own: they are hidden through their creator.
+- The rows stay in PostgreSQL, so `psql` still shows them. Filter with `deleted_at IS NULL` to see what the app sees.
+- Restoring and purging (a real delete after a retention period) aren't built yet. Until then, a creator can be restored by hand: `UPDATE creators SET deleted_at = NULL WHERE id = 18;`
 
 ## Project structure
 
@@ -263,15 +275,15 @@ Authorization: Bearer <token>
 - `security.py` raises PyJWT's `InvalidTokenError` and knows nothing about HTTP: the dependency translates it into the 401, the same way the routers translate the service errors.
 - The API gets its session from `SessionDep`, which opens one session per request (`get_db`) and always closes it. The CLI opens its own with `with SessionLocal() as db:`.
 - `ScriptDep` and `CreatorDep` load the resource from the path if the user can see it, or stop the request with a 404 (`get_script_or_404`, `get_creator_or_404`).
-- The ownership rule lives in one place: `_owner_filter(user)` in `services.py` returns the `owner_id` a user is limited to, or `None` for full access (an `agency_admin`, or the CLI, which passes `user=None`). Lookups by ID (`get_script_for_user`, and `get_creator_for_user`, which also checks the `creator_id` in the body) and lists (`list_scripts`, `list_creators`) all go through it.
+- The visibility rule lives in one place: `_creator_visible_to(user)` in `services.py` returns the SQL condition a creator must meet for a user to see it: not soft deleted and, for a `creator`, owned by them. It uses `_owner_filter(user)`, which returns the `owner_id` a user is limited to, or `None` for full access (an `agency_admin`, or the CLI, which passes `user=None`). Lookups by ID (`get_script_for_user`, and `get_creator_for_user`, which also checks the `creator_id` in the body), lists (`list_scripts`, `list_creators`) and the statistics all apply it in the query; the queries on scripts join each script with its creator to do it.
 - Admin-only routes add `dependencies=[Depends(require_admin)]`. It depends on `CurrentUser`, so it runs after the token check, and returns 403 if the user isn't an `agency_admin`.
-- Listing and creating creators go through `services.py`; updating a creator still uses the ORM session directly from its router.
+- Listing, creating and soft deleting creators go through `services.py`; updating a creator still uses the ORM session directly from its router.
 - Writes follow the session cycle: `add` → `commit` → `refresh`.
 - The ORM models are the source of truth for the schema. Alembic turns every change into a versioned migration in `migrations/versions/`.
-- `created_at` and `updated_at` are `timestamptz`: each one stores an exact instant, in UTC.
+- `created_at`, `updated_at` and `deleted_at` are `timestamptz`: each one stores an exact instant, in UTC.
 - `status` is a native PostgreSQL ENUM (`scriptstatus`), so `ORDER BY status` follows the lifecycle, from `idea` to `publicado`.
 - `role` is a native PostgreSQL ENUM too (`userrole`), with `creator` as its server default.
-- Deleting a creator deletes their scripts: `ON DELETE CASCADE` in the database, plus `cascade="all, delete"` and `passive_deletes=True` on the relationship, so the ORM leaves the cascade to PostgreSQL.
+- The API never deletes a creator's row: it soft deletes it (see [Soft delete](#soft-delete)). A real deletion would still take their scripts with it: `ON DELETE CASCADE` in the database, plus `cascade="all, delete"` and `passive_deletes=True` on the relationship, so the ORM leaves the cascade to PostgreSQL, ready for a future purge.
 - `scripts.status`, `scripts.creator_id` and `creators.owner_id` are indexed, and every constraint follows a naming convention (`pk_scripts`, `fk_scripts_creator_id_creators`), so migrations can refer to them by name.
 - `scripts.creator_id` and `creators.owner_id` are required (`NOT NULL`): every script has a creator, and every creator has an owner.
 - `users.email` has a unique constraint (`uq_users_email`), backed by its own index: the database rejects a duplicate email even if two requests arrive at the same time.
@@ -288,7 +300,7 @@ uv run ruff check .
 # Install pre-commit hooks (runs Ruff automatically before each commit)
 pre-commit install
 
-# Seed the database with fake data (the fake creators go to the first agency_admin, so promote one first)
+# Seed the database with fake data (the fake creators go to the first agency_admin, so promote one first; the fake scripts go only to those new creators)
 python -m scriptdeck.seed
 ```
 
@@ -312,8 +324,10 @@ Autogenerate writes a draft, so always review it before applying it. For example
 
 A new `NOT NULL` column on a table that already has rows takes three steps in one migration: add it as nullable, fill it (backfill), then set `NOT NULL`. The `add_data_ownership` migration does this for `creators.owner_id`.
 
+A new nullable column with no default takes a single step: the existing rows get `NULL`. The `add_deleted_at_to_creators` migration is an example, because `NULL` there means the creator isn't deleted.
+
 ## Project status
 
-Working CLI and REST API over PostgreSQL, with the schema versioned by Alembic migrations: full CRUD for scripts from both the CLI and the API, filtered listing, aggregate statistics, foreign keys with `ON DELETE CASCADE`, and indexes on `status` and `creator_id`. The data from the original SQLite version was copied with a one-off script and checked row by row. The API validates requests and responses with Pydantic schemas and returns proper status codes (201, 204, 401, 403, 404, 409, 422), and status changes follow the script state machine. Type hints across every function and zero Ruff warnings. The API is organized in routers (one per resource). The API and the CLI share a service layer for script operations, and both talk to the database through the SQLAlchemy ORM. Configuration (the database URL and the key that signs tokens) is read from environment variables and a local `.env` file with pydantic-settings. Users can register: emails are unique and stored in lowercase, and passwords are stored only as Argon2id hashes. They can log in to get a signed JWT access token that expires after 30 minutes, and every route that touches data checks it through a FastAPI dependency. Every user has a role (`creator` or `agency_admin`): creators only see and change their own creators and scripts, admins see everything, and someone else's data looks exactly like data that doesn't exist.
+Working CLI and REST API over PostgreSQL, with the schema versioned by Alembic migrations: full CRUD for scripts from both the CLI and the API, filtered listing, aggregate statistics, foreign keys with `ON DELETE CASCADE`, and indexes on `status` and `creator_id`. The data from the original SQLite version was copied with a one-off script and checked row by row. The API validates requests and responses with Pydantic schemas and returns proper status codes (201, 204, 401, 403, 404, 409, 422), and status changes follow the script state machine. Type hints across every function and zero Ruff warnings. The API is organized in routers (one per resource). The API and the CLI share a service layer for script operations, and both talk to the database through the SQLAlchemy ORM. Configuration (the database URL and the key that signs tokens) is read from environment variables and a local `.env` file with pydantic-settings. Users can register: emails are unique and stored in lowercase, and passwords are stored only as Argon2id hashes. They can log in to get a signed JWT access token that expires after 30 minutes, and every route that touches data checks it through a FastAPI dependency. Every user has a role (`creator` or `agency_admin`): creators only see and change their own creators and scripts, admins see everything, and someone else's data looks exactly like data that doesn't exist. Deleting a creator is a soft delete: it gets a `deleted_at` timestamp, and one rule in the service layer hides it and its scripts from the API, the CLI and the statistics, so it can be restored.
 
-Built as a learning project while working through a backend engineering roadmap. Next steps: soft delete for creators, a test suite with pytest and a public deployment.
+Built as a learning project while working through a backend engineering roadmap. Next steps: a test suite with pytest and a public deployment.
