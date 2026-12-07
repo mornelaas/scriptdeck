@@ -15,8 +15,10 @@ statuses = list(ScriptStatus)
 platforms = ["youtube", "tiktok", "instagram", "linkedin"]
 
 
-def seed_creators(db: Session, owner: User) -> None:
+def seed_creators(db: Session, owner: User) -> list[Creator]:
     """Add 5 fake creators to the database."""
+    creators: list[Creator] = []
+
     for _ in range(5):
         creator = Creator(
             name=fake.name(),
@@ -26,20 +28,22 @@ def seed_creators(db: Session, owner: User) -> None:
         )
 
         db.add(creator)
+        creators.append(creator)
+
     db.commit()
 
+    return creators
 
-def seed_scripts(db: Session) -> None:
-    """Add 15 fake scripts to the database."""
-    creator_ids = db.scalars(select(Creator.id)).all()
 
+def seed_scripts(db: Session, creators: list[Creator]) -> None:
+    """Add 15 fake scripts spread among the given creators."""
     for _ in range(15):
         script = Script(
             title=fake.sentence(nb_words=4),
             status=random.choice(statuses),
             platform=random.choice(platforms),
             hook=fake.sentence(nb_words=8),
-            creator_id=random.choice(creator_ids),
+            creator_id=random.choice(creators).id,
         )
         db.add(script)
     db.commit()
@@ -57,6 +61,6 @@ if __name__ == "__main__":
             print("No agency_admin found. Run promote-admin first.")
             raise SystemExit(1)
 
-        seed_creators(db=db, owner=admin)
-        seed_scripts(db=db)
+        creators = seed_creators(db=db, owner=admin)
+        seed_scripts(db=db, creators=creators)
     print("Seeded creators and scripts!")
