@@ -96,3 +96,15 @@ def admin_headers(db: Session) -> dict[str, str]:
     promote_to_admin(db=db, email=admin.email)
     token = create_access_token(user_id=admin.id)
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def ana_creator_id(client: TestClient, ana_headers: dict[str, str]) -> int:
+    """Create a creator owned by Ana through the API and return its id."""
+    response = client.post(
+        "/creators",
+        json={"name": "Ana Fitness", "niche": "fitness"},
+        headers=ana_headers,
+    )
+    assert response.status_code == 201
+    return response.json()["id"]
