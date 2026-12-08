@@ -1,17 +1,35 @@
+import pytest
+
 from scriptdeck.models import ScriptStatus, can_transition
 
 
-def test_can_move_one_step_forward() -> None:
-    assert can_transition(ScriptStatus.IDEA, ScriptStatus.BORRADOR)
+@pytest.mark.parametrize(
+    "current, new",
+    [
+        # same status
+        (ScriptStatus.LISTO, ScriptStatus.LISTO),
+        (ScriptStatus.PUBLICADO, ScriptStatus.PUBLICADO),
+        # one step forward
+        (ScriptStatus.IDEA, ScriptStatus.BORRADOR),
+        (ScriptStatus.GRABADO, ScriptStatus.PUBLICADO),
+        # one step backward
+        (ScriptStatus.BORRADOR, ScriptStatus.IDEA),
+    ],
+)
+def test_allowed_transitions(current: ScriptStatus, new: ScriptStatus) -> None:
+    assert can_transition(current, new)
 
 
-def test_can_move_one_step_backward() -> None:
-    assert can_transition(ScriptStatus.BORRADOR, ScriptStatus.IDEA)
-
-
-def test_cannot_move_more_than_one_step_forward() -> None:
-    assert not can_transition(ScriptStatus.IDEA, ScriptStatus.GRABADO)
-
-
-def test_cannot_move_a_script_from_published_status() -> None:
-    assert not can_transition(ScriptStatus.PUBLICADO, ScriptStatus.GRABADO)
+@pytest.mark.parametrize(
+    "current, new",
+    [
+        # leaving published
+        (ScriptStatus.PUBLICADO, ScriptStatus.GRABADO),
+        # more than one step forward
+        (ScriptStatus.IDEA, ScriptStatus.LISTO),
+        # more than one step backward
+        (ScriptStatus.GRABADO, ScriptStatus.BORRADOR),
+    ],
+)
+def test_forbidden_transitions(current: ScriptStatus, new: ScriptStatus) -> None:
+    assert not can_transition(current, new)
