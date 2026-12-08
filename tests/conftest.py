@@ -1,3 +1,5 @@
+import os
+import subprocess
 from collections.abc import Iterator
 
 import pytest
@@ -20,6 +22,12 @@ def engine() -> Iterator[Engine]:
             f"Refusing to run the tests against {database_name}: "
             "the test database name must end with _test"
         )
+
+    subprocess.run(
+        ["alembic", "upgrade", "head"],
+        env={**os.environ, "DATABASE_URL": test_url},
+        check=True,
+    )
 
     engine = create_engine(test_url)
     try:
