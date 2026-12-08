@@ -40,3 +40,34 @@ def test_a_creator_cannot_list_users(
     response = client.get("/users", headers=ana_headers)
 
     assert response.status_code == 403
+
+
+def test_login_returns_a_token(client: TestClient) -> None:
+    register_response = client.post(
+        "/auth/register",
+        json={"email": "carla@example.com", "password": "carla-test-2026-123"},
+    )
+    assert register_response.status_code == 201
+
+    login_response = client.post(
+        "/auth/token",
+        data={"username": "carla@example.com", "password": "carla-test-2026-123"},
+    )
+    assert login_response.status_code == 200
+    assert "access_token" in login_response.json()
+
+
+def test_login_with_a_wrong_password_returns_401(client: TestClient) -> None:
+    register_response = client.post(
+        "/auth/register",
+        json={"email": "carla@example.com", "password": "carla-test-2026-123"},
+    )
+
+    assert register_response.status_code == 201
+
+    login_response = client.post(
+        "/auth/token",
+        data={"username": "carla@example.com", "password": "carla-test-2026-12345"},
+    )
+
+    assert login_response.status_code == 401
