@@ -3,10 +3,13 @@ import subprocess
 from collections.abc import Iterator
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session
 
+from scriptdeck.api import app
 from scriptdeck.config import settings
+from scriptdeck.orm.session import get_db
 
 
 @pytest.fixture(scope="session")
@@ -49,3 +52,16 @@ def db(engine: Engine) -> Iterator[Session]:
     session.close()
     transaction.rollback()
     connection.close()
+
+
+@pytest.fixture
+def client(db: Session) -> Iterator[TestClient]:
+    """Give each test an HTTP client whose requests use the test session."""
+
+    def override_get_db() -> Iterator[Session]:
+        yield db
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
