@@ -9,6 +9,8 @@ class Settings(BaseSettings):
 
     database_url: str
 
+    test_database_url: str | None = None
+
     secret_key: str = Field(min_length=32)
 
     access_token_expire_minutes: int = 30
