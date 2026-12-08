@@ -12,7 +12,7 @@ from scriptdeck.config import settings
 from scriptdeck.orm.session import get_db
 from scriptdeck.schemas import UserCreate
 from scriptdeck.security import create_access_token
-from scriptdeck.services import register_user
+from scriptdeck.services import promote_to_admin, register_user
 
 
 @pytest.fixture(scope="session")
@@ -76,4 +76,23 @@ def ana_headers(db: Session) -> dict[str, str]:
     data = UserCreate(email="ana@example.com", password="ana-test-2026-123")
     ana = register_user(db=db, data=data)
     token = create_access_token(user_id=ana.id)
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def beto_headers(db: Session) -> dict[str, str]:
+    """Register Beto as a creator and return his Authorization header."""
+    data = UserCreate(email="beto@example.com", password="beto-test-2026-123")
+    beto = register_user(db=db, data=data)
+    token = create_access_token(user_id=beto.id)
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def admin_headers(db: Session) -> dict[str, str]:
+    """Register an agency_admin and return their Authorization header."""
+    data = UserCreate(email="admin@example.com", password="admin-test-2026-123")
+    admin = register_user(db=db, data=data)
+    promote_to_admin(db=db, email=admin.email)
+    token = create_access_token(user_id=admin.id)
     return {"Authorization": f"Bearer {token}"}

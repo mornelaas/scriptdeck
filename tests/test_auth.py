@@ -24,3 +24,19 @@ def test_me_without_a_token_returns_401(client: TestClient) -> None:
     response = client.get("/users/me")
 
     assert response.status_code == 401
+
+
+def test_an_admin_can_list_users(
+    client: TestClient, admin_headers: dict[str, str]
+) -> None:
+    response = client.get("/users", headers=admin_headers)
+
+    assert response.status_code == 200
+
+
+def test_a_creator_cannot_list_users(
+    client: TestClient, ana_headers: dict[str, str]
+) -> None:
+    response = client.get("/users", headers=ana_headers)
+
+    assert response.status_code == 403
