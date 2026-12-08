@@ -10,6 +10,9 @@ from sqlalchemy.orm import Session
 from scriptdeck.api import app
 from scriptdeck.config import settings
 from scriptdeck.orm.session import get_db
+from scriptdeck.schemas import UserCreate
+from scriptdeck.security import create_access_token
+from scriptdeck.services import register_user
 
 
 @pytest.fixture(scope="session")
@@ -65,3 +68,12 @@ def client(db: Session) -> Iterator[TestClient]:
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def ana_headers(db: Session) -> dict[str, str]:
+    """Register Ana as a creator and return her Authorization header."""
+    data = UserCreate(email="ana@example.com", password="ana-test-2026-123")
+    ana = register_user(db=db, data=data)
+    token = create_access_token(user_id=ana.id)
+    return {"Authorization": f"Bearer {token}"}

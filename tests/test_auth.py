@@ -9,3 +9,18 @@ def test_register_creates_a_user(client: TestClient) -> None:
 
     assert response.status_code == 201
     assert response.json()["email"] == "carla@example.com"
+
+
+def test_me_returns_the_logged_in_user(
+    client: TestClient, ana_headers: dict[str, str]
+) -> None:
+    response = client.get("/users/me", headers=ana_headers)
+
+    assert response.status_code == 200
+    assert response.json()["email"] == "ana@example.com"
+
+
+def test_me_without_a_token_returns_401(client: TestClient) -> None:
+    response = client.get("/users/me")
+
+    assert response.status_code == 401
