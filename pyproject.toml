@@ -43,6 +43,7 @@ build-backend = "hatchling.build"
 dev = [
     "faker>=40.43.0",
     "pre-commit>=4.6.2",
+    "pytest>=9.2.0",
     "ruff>=0.17.0",
 ]
 
