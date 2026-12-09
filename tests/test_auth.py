@@ -71,3 +71,19 @@ def test_login_with_a_wrong_password_returns_401(client: TestClient) -> None:
     )
 
     assert login_response.status_code == 401
+
+
+def test_registering_the_same_email_twice_returns_409(client: TestClient) -> None:
+    first_response = client.post(
+        "/auth/register",
+        json={"email": "carla@example.com", "password": "carla-test-2026-123"},
+    )
+
+    assert first_response.status_code == 201
+
+    second_response = client.post(
+        "/auth/register",
+        json={"email": "carla@example.com", "password": "carla-test-2026-123"},
+    )
+
+    assert second_response.status_code == 409
