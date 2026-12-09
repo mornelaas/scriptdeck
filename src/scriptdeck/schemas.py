@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from scriptdeck.models import ScriptStatus, UserRole
 
@@ -24,6 +24,14 @@ class ScriptUpdate(BaseModel):
     hook: str | None = None
     notes: str | None = None
     creator_id: int | None = None
+
+    @field_validator("title", "status", "creator_id")
+    @classmethod
+    def reject_null(cls, value: object) -> object:
+        """These fields can be left out, but they can't be set to null."""
+        if value is None:
+            raise ValueError("cannot be null")
+        return value
 
 
 class ScriptOut(ScriptBase):
