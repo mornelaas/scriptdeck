@@ -18,6 +18,8 @@ A backend for content creators to manage their scripts through a production life
 - **python-multipart** — lets FastAPI read the OAuth2 login form
 - **Uvicorn** — ASGI server that runs the API
 - **Typer** — CLI framework built on type hints
+- **pytest + pytest-cov** — test suite and coverage report
+- **httpx2** — HTTP client behind FastAPI's `TestClient` in the tests
 - **Ruff** — linter + formatter
 - **uv** — package and environment manager
 
@@ -239,6 +241,13 @@ scriptdeck/
 ├── migrations/                 # Alembic migration environment
 │   ├── env.py                  # Connects Alembic to DATABASE_URL and the ORM models
 │   └── versions/               # One file per schema change, each with upgrade and downgrade
+├── tests/                      # pytest suite (see Testing)
+│   ├── conftest.py             # Fixtures: test database, rollback per test, TestClient and users
+│   ├── test_auth.py            # Registration, login, /users/me and roles
+│   ├── test_creators.py        # Ownership and soft delete of creators
+│   ├── test_database.py        # The test database itself: connection and isolation
+│   ├── test_models.py          # The script state machine (unit tests, no database)
+│   └── test_scripts.py         # Scripts: status changes, filters, replace and delete
 ├── tools/
 │   └── migrate_sqlite_to_postgres.py  # One-off copy of the old SQLite data into PostgreSQL
 ├── alembic.ini                 # Alembic configuration (no database URL: it comes from .env)
@@ -297,6 +306,9 @@ uv run ruff check --fix .
 uv run ruff format .
 uv run ruff check .
 
+# Run the test suite (see Testing)
+uv run pytest
+
 # Install pre-commit hooks (runs Ruff automatically before each commit)
 pre-commit install
 
@@ -326,8 +338,46 @@ A new `NOT NULL` column on a table that already has rows takes three steps in on
 
 A new nullable column with no default takes a single step: the existing rows get `NULL`. The `add_deleted_at_to_creators` migration is an example, because `NULL` there means the creator isn't deleted.
 
+## Testing
+
+The test suite uses pytest and runs against its own PostgreSQL database, so it never touches your development data.
+
+### One-time setup
+
+```bash
+# Create the test database, next to the development one
+psql -d postgres -c "CREATE DATABASE scriptdeck_test OWNER scriptdeck_app;"
+```
+
+Then add `TEST_DATABASE_URL` to your `.env` (there is an example in `.env.example`). It is your `DATABASE_URL` with a database name that ends in `_test`.
+
+### Running the tests
+
+```bash
+# Run the whole suite
+uv run pytest
+
+# Show each test by name
+uv run pytest -v
+
+# Measure coverage and list the lines that no test runs
+uv run pytest --cov=scriptdeck --cov-report=term-missing
+```
+
+### How it works
+
+- **Tables:** before the first test, the `engine` fixture in `tests/conftest.py` runs `alembic upgrade head` against the test database, so the tests use exactly the schema that the migrations build.
+- **Isolation:** every test runs inside a transaction that is rolled back at the end (the `db` fixture). The services still call `commit()`, but it only closes a savepoint (`join_transaction_mode="create_savepoint"`), so nothing a test writes survives it and every test starts from an empty database.
+- **The API:** the `client` fixture uses FastAPI's `TestClient` and overrides `get_db`, so every request in a test uses that test's session.
+- **Users:** `ana_headers` and `beto_headers` (two creators) and `admin_headers` (an `agency_admin`) register a user and return a ready-to-use `Authorization` header.
+- **Safety:** the tests refuse to run if `TEST_DATABASE_URL` is missing or its database name doesn't end in `_test`.
+
+### What is covered
+
+32 tests and 71% coverage: the script state machine, registration and login, roles, data ownership, soft delete and the script endpoints. Not covered yet: the CLI, which opens its own session instead of using `get_db`, and the seed script.
+
 ## Project status
 
-Working CLI and REST API over PostgreSQL, with the schema versioned by Alembic migrations: full CRUD for scripts from both the CLI and the API, filtered listing, aggregate statistics, foreign keys with `ON DELETE CASCADE`, and indexes on `status` and `creator_id`. The data from the original SQLite version was copied with a one-off script and checked row by row. The API validates requests and responses with Pydantic schemas and returns proper status codes (201, 204, 401, 403, 404, 409, 422), and status changes follow the script state machine. Type hints across every function and zero Ruff warnings. The API is organized in routers (one per resource). The API and the CLI share a service layer for script operations, and both talk to the database through the SQLAlchemy ORM. Configuration (the database URL and the key that signs tokens) is read from environment variables and a local `.env` file with pydantic-settings. Users can register: emails are unique and stored in lowercase, and passwords are stored only as Argon2id hashes. They can log in to get a signed JWT access token that expires after 30 minutes, and every route that touches data checks it through a FastAPI dependency. Every user has a role (`creator` or `agency_admin`): creators only see and change their own creators and scripts, admins see everything, and someone else's data looks exactly like data that doesn't exist. Deleting a creator is a soft delete: it gets a `deleted_at` timestamp, and one rule in the service layer hides it and its scripts from the API, the CLI and the statistics, so it can be restored.
+Working CLI and REST API over PostgreSQL, with the schema versioned by Alembic migrations: full CRUD for scripts from both the CLI and the API, filtered listing, aggregate statistics, foreign keys with `ON DELETE CASCADE`, and indexes on `status` and `creator_id`. The data from the original SQLite version was copied with a one-off script and checked row by row. The API validates requests and responses with Pydantic schemas and returns proper status codes (201, 204, 401, 403, 404, 409, 422), and status changes follow the script state machine. Type hints across every function and zero Ruff warnings. The API is organized in routers (one per resource). The API and the CLI share a service layer for script operations, and both talk to the database through the SQLAlchemy ORM. Configuration (the database URL and the key that signs tokens) is read from environment variables and a local `.env` file with pydantic-settings. Users can register: emails are unique and stored in lowercase, and passwords are stored only as Argon2id hashes. They can log in to get a signed JWT access token that expires after 30 minutes, and every route that touches data checks it through a FastAPI dependency. Every user has a role (`creator` or `agency_admin`): creators only see and change their own creators and scripts, admins see everything, and someone else's data looks exactly like data that doesn't exist. Deleting a creator is a soft delete: it gets a `deleted_at` timestamp, and one rule in the service layer hides it and its scripts from the API, the CLI and the statistics, so it can be restored. A pytest suite of 32 tests runs against a separate PostgreSQL database, with 71% coverage.
 
-Built as a learning project while working through a backend engineering roadmap. Next steps: a test suite with pytest and a public deployment.
+Built as a learning project while working through a backend engineering roadmap. Next steps: a public deployment.

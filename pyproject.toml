@@ -42,7 +42,10 @@ build-backend = "hatchling.build"
 [dependency-groups]
 dev = [
     "faker>=40.43.0",
+    "httpx2>=2.18.1",
     "pre-commit>=4.6.2",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
     "ruff>=0.17.0",
 ]
 
