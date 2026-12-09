@@ -108,3 +108,17 @@ def ana_creator_id(client: TestClient, ana_headers: dict[str, str]) -> int:
     )
     assert response.status_code == 201
     return response.json()["id"]
+
+
+@pytest.fixture
+def ana_script_id(
+    client: TestClient, ana_headers: dict[str, str], ana_creator_id: int
+) -> int:
+    """Create a script owned by Ana through the API and return its id."""
+    response = client.post(
+        "/scripts",
+        json={"title": "Rutina de piernas", "creator_id": ana_creator_id},
+        headers=ana_headers,
+    )
+    assert response.status_code == 201
+    return response.json()["id"]
