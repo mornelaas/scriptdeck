@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -81,3 +82,14 @@ def test_replacing_a_script(
 
     assert put_response.status_code == 200
     assert put_response.json()["title"] == "Rutina de brazos"
+
+
+@pytest.mark.parametrize("field", ["title", "status", "creator_id"])
+def test_patch_rejects_null_in_required_fields(
+    client: TestClient, ana_headers: dict[str, str], ana_script_id: int, field: str
+) -> None:
+    patch_response = client.patch(
+        f"/scripts/{ana_script_id}", json={field: None}, headers=ana_headers
+    )
+
+    assert patch_response.status_code == 422
