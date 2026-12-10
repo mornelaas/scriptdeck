@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
@@ -17,6 +18,9 @@ from ..services import (
 )
 
 router = APIRouter(prefix="/scripts", tags=["scripts"])
+SCRIPT_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {"description": "Script not found"}
+}
 
 
 @router.get("", response_model=list[ScriptOut])
@@ -33,7 +37,7 @@ def read_scripts(
     )
 
 
-@router.get("/{script_id}", response_model=ScriptOut)
+@router.get("/{script_id}", response_model=ScriptOut, responses=SCRIPT_NOT_FOUND)
 def read_script(script: ScriptDep) -> Script:
     """Return a single script by its id."""
     return script
@@ -48,7 +52,7 @@ def create_a_script(script: ScriptCreate, db: SessionDep, user: CurrentUser) -> 
         raise HTTPException(status_code=422, detail="Creator not found") from error
 
 
-@router.put("/{script_id}", response_model=ScriptOut)
+@router.put("/{script_id}", response_model=ScriptOut, responses=SCRIPT_NOT_FOUND)
 def replace_a_script(
     script: ScriptDep, data: ScriptCreate, db: SessionDep, user: CurrentUser
 ) -> Script:
@@ -59,7 +63,7 @@ def replace_a_script(
         raise HTTPException(status_code=422, detail="Creator not found") from error
 
 
-@router.patch("/{script_id}", response_model=ScriptOut)
+@router.patch("/{script_id}", response_model=ScriptOut, responses=SCRIPT_NOT_FOUND)
 def update_a_script(
     script: ScriptDep, changes: ScriptUpdate, db: SessionDep, user: CurrentUser
 ) -> Script:
@@ -72,7 +76,7 @@ def update_a_script(
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 
-@router.delete("/{script_id}", status_code=204)
+@router.delete("/{script_id}", status_code=204, responses=SCRIPT_NOT_FOUND)
 def delete_a_script(script: ScriptDep, db: SessionDep) -> None:
     """Delete a full script."""
     delete_script(db, script)
