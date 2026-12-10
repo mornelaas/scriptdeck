@@ -1,4 +1,8 @@
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from scriptdeck import services
 
 
 def test_register_creates_a_user(client: TestClient) -> None:
@@ -86,4 +90,21 @@ def test_registering_the_same_email_twice_returns_409(client: TestClient) -> Non
         json={"email": "carla@example.com", "password": "carla-test-2026-123"},
     )
 
+    assert second_response.status_code == 409
+
+
+def test_a_race_on_the_same_email_returns_409(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def email_never_found(db: Session, email: str) -> None:
+        return None
+
+    monkeypatch.setattr(services, "_get_user_by_email", email_never_found)
+
+    carla = {"email": "carla@example.com", "password": "carla-test-2026-123"}
+
+    first_response = client.post("/auth/register", json=carla)
+    assert first_response.status_code == 201
+
+    second_response = client.post("/auth/register", json=carla)
     assert second_response.status_code == 409

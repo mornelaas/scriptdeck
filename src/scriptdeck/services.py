@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from sqlalchemy import ColumnElement, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .models import ScriptStatus, UserRole, can_transition
@@ -227,7 +228,13 @@ def register_user(db: Session, data: UserCreate) -> User:
     user = User(email=data.email.lower(), hashed_password=hash_password(data.password))
 
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        raise EmailAlreadyRegisteredError(
+            f"This email: {user.email} is already in use."
+        ) from error
     db.refresh(user)
 
     return user
