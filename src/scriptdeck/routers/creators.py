@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
@@ -10,6 +11,9 @@ from ..schemas import CreatorCreate, CreatorOut, CreatorUpdate, ScriptOut
 from ..services import create_creator, list_creators, soft_delete_creator
 
 router = APIRouter(prefix="/creators", tags=["creators"])
+CREATOR_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {"description": "Creator not found"}
+}
 
 
 @router.get("", response_model=list[CreatorOut])
@@ -20,7 +24,9 @@ def read_creators(
     return list_creators(db=db, user=user, niche=niche)
 
 
-@router.get("/{creator_id}/scripts", response_model=list[ScriptOut])
+@router.get(
+    "/{creator_id}/scripts", response_model=list[ScriptOut], responses=CREATOR_NOT_FOUND
+)
 def read_creator_scripts(creator: CreatorDep) -> list[Script]:
     """Return all scripts of a creator."""
     return creator.scripts
@@ -34,7 +40,12 @@ def create_a_creator(
     return create_creator(db=db, data=creator, owner=user)
 
 
-@router.patch("/{creator_id}", response_model=CreatorOut, status_code=200)
+@router.patch(
+    "/{creator_id}",
+    response_model=CreatorOut,
+    status_code=200,
+    responses=CREATOR_NOT_FOUND,
+)
 def update_a_creator(
     creator: CreatorDep, changes: CreatorUpdate, db: SessionDep
 ) -> Creator:
@@ -55,7 +66,7 @@ def update_a_creator(
     return creator
 
 
-@router.delete("/{creator_id}", status_code=204)
+@router.delete("/{creator_id}", status_code=204, responses=CREATOR_NOT_FOUND)
 def delete_a_creator(creator: CreatorDep, db: SessionDep) -> None:
     """Soft delete a creator: it and its scripts disappear from the API."""
     soft_delete_creator(db=db, creator=creator)
