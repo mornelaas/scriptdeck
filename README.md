@@ -2,6 +2,20 @@
 
 A backend for content creators to manage their scripts through a production lifecycle — from idea to published. Use it from the terminal (CLI) or over HTTP (REST API).
 
+## Live demo
+
+The API is live at **https://scriptdeck-w4e3.onrender.com**:
+
+- Interactive docs: https://scriptdeck-w4e3.onrender.com/docs
+- Health check: https://scriptdeck-w4e3.onrender.com/health
+
+To try it, open the docs, click **Authorize** and log in with the demo account (the email goes in the `username` field). It's a `creator`, so it only sees its own creators and scripts:
+
+- Email: `demo@example.com`
+- Password: `demo-scriptdeck-2026`
+
+It's a public demo, so please don't store real personal data in it. It runs on free plans: after 15 minutes without traffic the server sleeps, and the next request takes about a minute to wake it up. See [Deployment](#deployment).
+
 ## Tech Stack
 
 - **Python 3.12+**
@@ -22,6 +36,8 @@ A backend for content creators to manage their scripts through a production life
 - **httpx2** — HTTP client behind FastAPI's `TestClient` in the tests
 - **Ruff** — linter + formatter
 - **uv** — package and environment manager
+- **Render** — hosts the API in production
+- **Neon** — hosts the production PostgreSQL database
 
 ## The script lifecycle
 
@@ -129,7 +145,8 @@ The API runs at http://127.0.0.1:8000. Interactive docs:
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/` | Health check |
+| GET | `/` | Welcome message |
+| GET | `/health` | Liveness check for the hosting platform → 200 `{"status": "ok"}`, without touching the database |
 | GET | `/scripts` | List the scripts you can see, optionally filtered by `status`, `creator_id` and `platform` |
 | GET | `/scripts/{script_id}` | Get a single script (404 if it doesn't exist or isn't yours) |
 | POST | `/scripts` | Create a script → 201 (422 if the body is invalid, or the creator doesn't exist or isn't yours) |
@@ -146,7 +163,7 @@ The API runs at http://127.0.0.1:8000. Interactive docs:
 | GET | `/users/me` | Get the logged-in user, including their `role` → 200 |
 | GET | `/users` | List every user. Only for `agency_admin` → 200 (403 for a `creator`) |
 
-Every route except `/`, `/auth/register` and `/auth/token` needs `Authorization: Bearer <token>`, and returns 401 if the token is missing, invalid or expired.
+Every route except `/`, `/health`, `/auth/register` and `/auth/token` needs `Authorization: Bearer <token>`, and returns 401 if the token is missing, invalid or expired.
 
 Business rules:
 
@@ -157,6 +174,7 @@ Business rules:
 - Passwords must be 15 to 128 characters long, following NIST SP 800-63B for password-only logins.
 - Passwords are never stored: only their Argon2id hash, with a random salt per user. Responses never include the password or its hash.
 - Login errors are generic: a wrong password and an unknown email get the same 401 (`Incorrect email or password`). When the email doesn't exist, the server still checks a dummy Argon2 hash, so the response time doesn't reveal which emails are registered either.
+- Registration is the exception: `/auth/register` answers 409 when an email is already registered, so it does reveal which emails exist. It's an accepted trade-off that gives real users a clear error; rate limiting, planned for later, would slow down anyone trying to collect emails this way.
 - Access tokens are JWTs signed with `SECRET_KEY` (HS256). They carry only the user id (`sub`) and an expiry (`exp`, 30 minutes by default), and the server doesn't store them.
 - Every 401 includes `WWW-Authenticate: Bearer`, which tells the client how to authenticate.
 - What each role can see and change is in [Roles and permissions](#roles-and-permissions).
@@ -246,12 +264,15 @@ scriptdeck/
 │   ├── test_auth.py            # Registration, login, /users/me and roles
 │   ├── test_creators.py        # Ownership and soft delete of creators
 │   ├── test_database.py        # The test database itself: connection and isolation
+│   ├── test_docs.py            # OpenAPI docs: every route that can return 404 declares it
+│   ├── test_health.py          # GET /health, the liveness check
 │   ├── test_models.py          # The script state machine (unit tests, no database)
 │   └── test_scripts.py         # Scripts: status changes, filters, replace and delete
 ├── tools/
 │   └── migrate_sqlite_to_postgres.py  # One-off copy of the old SQLite data into PostgreSQL
 ├── alembic.ini                 # Alembic configuration (no database URL: it comes from .env)
 ├── .env.example                # Template for your local .env (copy it and fill it in)
+├── .python-version             # Python version for uv and Render (3.14)
 ├── pyproject.toml              # Project metadata, dependencies and tooling config
 ├── uv.lock                     # Exact versions of every dependency
 └── README.md
@@ -374,10 +395,72 @@ uv run pytest --cov=scriptdeck --cov-report=term-missing
 
 ### What is covered
 
-32 tests and 71% coverage: the script state machine, registration and login, roles, data ownership, soft delete and the script endpoints. Not covered yet: the CLI, which opens its own session instead of using `get_db`, and the seed script.
+44 tests and 72% coverage: the script state machine, registration and login, roles, data ownership, soft delete, the script endpoints, the 404 responses declared in the OpenAPI docs and the health check. Not covered yet: the CLI, which opens its own session instead of using `get_db`, and the seed script.
+
+## Deployment
+
+ScriptDeck runs on two free managed services, both in the same region (Virginia, US East), so the queries between them travel a short distance:
+
+- **[Render](https://render.com/)** runs the API as a web service, built from the `main` branch.
+- **[Neon](https://neon.com/)** hosts PostgreSQL 18, the same major version as in development.
+
+```
+browser or curl → Render (HTTPS) → uvicorn → FastAPI → Neon (PostgreSQL)
+```
+
+### How a deploy works
+
+Every push to `main` triggers a deploy (Render's auto-deploy, set to *On Commit*):
+
+1. **Build:** `uv sync --locked --no-dev && uv cache prune --ci && uv run --no-sync alembic upgrade head`. It installs the exact versions in `uv.lock`, without the development tools, and then applies the pending migrations. The free plan has no pre-deploy step, so the migrations run at the end of the build: if one fails, the deploy stops and the previous version keeps running.
+2. **Start:** `uv run --no-sync uvicorn scriptdeck.api:app --host 0.0.0.0 --port $PORT`. Render sends traffic to `0.0.0.0` on the port in `PORT`, and handles HTTPS before the request reaches uvicorn.
+3. **Health check:** Render calls `GET /health` before it routes traffic to a new version, and every few seconds after that. `/health` doesn't touch the database, so these checks don't keep Neon awake.
+
+### Configuration
+
+There is no `.env` on the server: production reads its settings from environment variables set in Render.
+
+- `DATABASE_URL`: Neon's direct connection, not the pooled one (SQLAlchemy already pools connections, and migrations are more reliable without PgBouncer in between), with the driver written out (`postgresql+psycopg://`) and TLS required (`sslmode=require`).
+- `SECRET_KEY`: generated by Render, different from every local key, and stored nowhere else.
+- The Python version comes from `.python-version` (3.14).
+
+### Free-plan trade-offs
+
+- **Cold starts:** Render stops the service after 15 minutes without traffic, and the next request takes about a minute to wake it up.
+- **A sleeping database:** Neon suspends the database after 5 minutes without queries and closes its connections. `pool_pre_ping=True` makes SQLAlchemy test each pooled connection before it uses it and replace the dead ones, so the first request after a pause doesn't fail.
+- **No shell on the server:** one-off tasks, like creating the first admin, run from a developer's machine.
+
+### Creating the first admin
+
+The API only creates `creator` accounts, so the first `agency_admin` is promoted with the CLI, pointed at the production database for one command only:
+
+1. Register the account through the API (`POST /auth/register`).
+2. Read the production `DATABASE_URL` into a shell variable, without showing it on screen or saving it in the shell history (zsh syntax):
+
+   ```bash
+   read -rs "PROD_DATABASE_URL?Paste the production DATABASE_URL: "
+   ```
+
+3. Run the command with that URL. An environment variable takes priority over `.env`, so only this command reaches production:
+
+   ```bash
+   DATABASE_URL="$PROD_DATABASE_URL" uv run scriptdeck promote-admin you@example.com
+   ```
+
+4. Delete the variable:
+
+   ```bash
+   unset PROD_DATABASE_URL
+   ```
+
+### Security checklist
+
+- No secrets in the repository: Git ignores `.env`, and `.env.example` only has placeholders.
+- The production `SECRET_KEY` is different from the local one.
+- No real personal data: the production accounts use `example.com` addresses.
 
 ## Project status
 
-Working CLI and REST API over PostgreSQL, with the schema versioned by Alembic migrations: full CRUD for scripts from both the CLI and the API, filtered listing, aggregate statistics, foreign keys with `ON DELETE CASCADE`, and indexes on `status` and `creator_id`. The data from the original SQLite version was copied with a one-off script and checked row by row. The API validates requests and responses with Pydantic schemas and returns proper status codes (201, 204, 401, 403, 404, 409, 422), and status changes follow the script state machine. Type hints across every function and zero Ruff warnings. The API is organized in routers (one per resource). The API and the CLI share a service layer for script operations, and both talk to the database through the SQLAlchemy ORM. Configuration (the database URL and the key that signs tokens) is read from environment variables and a local `.env` file with pydantic-settings. Users can register: emails are unique and stored in lowercase, and passwords are stored only as Argon2id hashes. They can log in to get a signed JWT access token that expires after 30 minutes, and every route that touches data checks it through a FastAPI dependency. Every user has a role (`creator` or `agency_admin`): creators only see and change their own creators and scripts, admins see everything, and someone else's data looks exactly like data that doesn't exist. Deleting a creator is a soft delete: it gets a `deleted_at` timestamp, and one rule in the service layer hides it and its scripts from the API, the CLI and the statistics, so it can be restored. A pytest suite of 32 tests runs against a separate PostgreSQL database, with 71% coverage.
+Working CLI and REST API over PostgreSQL, with the schema versioned by Alembic migrations: full CRUD for scripts from both the CLI and the API, filtered listing, aggregate statistics, foreign keys with `ON DELETE CASCADE`, and indexes on `status` and `creator_id`. The data from the original SQLite version was copied with a one-off script and checked row by row. The API validates requests and responses with Pydantic schemas and returns proper status codes (201, 204, 401, 403, 404, 409, 422), and status changes follow the script state machine. Type hints across every function and zero Ruff warnings. The API is organized in routers (one per resource). The API and the CLI share a service layer for script operations, and both talk to the database through the SQLAlchemy ORM. Configuration (the database URL and the key that signs tokens) is read from environment variables and a local `.env` file with pydantic-settings. Users can register: emails are unique and stored in lowercase, and passwords are stored only as Argon2id hashes. They can log in to get a signed JWT access token that expires after 30 minutes, and every route that touches data checks it through a FastAPI dependency. Every user has a role (`creator` or `agency_admin`): creators only see and change their own creators and scripts, admins see everything, and someone else's data looks exactly like data that doesn't exist. Deleting a creator is a soft delete: it gets a `deleted_at` timestamp, and one rule in the service layer hides it and its scripts from the API, the CLI and the statistics, so it can be restored. A pytest suite of 44 tests runs against a separate PostgreSQL database, with 72% coverage. The API is deployed on Render, with its database on Neon: every push to `main` builds a new version, applies the pending migrations and checks its health before it goes live.
 
-Built as a learning project while working through a backend engineering roadmap. Next steps: a public deployment.
+Built as a learning project while working through a backend engineering roadmap. Next steps: Docker containers, CORS for a future frontend, and rate limiting.
