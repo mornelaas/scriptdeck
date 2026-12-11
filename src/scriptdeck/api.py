@@ -14,3 +14,9 @@ app.include_router(users.router)
 def read_root() -> dict[str, str]:
     """Check that the ScriptDeck API is running."""
     return {"message": "Hello Scriptdeck"}
+
+
+@app.get("/health")
+def check_app() -> dict[str, str]:
+    """Check that the ScriptDeck app is running."""
+    return {"status": "ok"}
