@@ -57,6 +57,14 @@ class CreatorUpdate(BaseModel):
     niche: str | None = None
     handle: str | None = None
 
+    @field_validator("name")
+    @classmethod
+    def reject_null(cls, value: object) -> object:
+        """Name can be left out, but it can't be set to null."""
+        if value is None:
+            raise ValueError("cannot be null")
+        return value
+
 
 class CreatorOut(CreatorBase):
     model_config = ConfigDict(from_attributes=True)
